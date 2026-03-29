@@ -1,128 +1,90 @@
 #!/usr/bin/env python3
-"""lens - Functional lenses for immutable data access and update."""
+"""lens - Functional lenses for immutable nested data access and update."""
 import sys, copy
 
 class Lens:
     def __init__(self, getter, setter):
-        self._get = getter
-        self._set = setter
-    
+        self._getter = getter
+        self._setter = setter
+
     def get(self, obj):
-        return self._get(obj)
-    
+        return self._getter(obj)
+
     def set(self, obj, value):
-        return self._set(obj, value)
-    
+        return self._setter(obj, value)
+
     def modify(self, obj, fn):
         return self.set(obj, fn(self.get(obj)))
-    
+
     def compose(self, other):
-        """Compose two lenses (this focuses first, then other)."""
-        return Lens(
-            getter=lambda obj: other.get(self.get(obj)),
-            setter=lambda obj, val: self.modify(obj, lambda inner: other.set(inner, val))
-        )
-    
-    def __rshift__(self, other):
-        return self.compose(other)
+        def getter(obj):
+            return other.get(self.get(obj))
+        def setter(obj, value):
+            inner = self.get(obj)
+            new_inner = other.set(inner, value)
+            return self.set(obj, new_inner)
+        return Lens(getter, setter)
 
-def prop(key):
-    """Lens for dict property."""
+def key_lens(k):
+    def getter(d):
+        return d[k]
+    def setter(d, v):
+        new = dict(d)
+        new[k] = v
+        return new
+    return Lens(getter, setter)
+
+def idx_lens(i):
+    def getter(lst):
+        return lst[i]
+    def setter(lst, v):
+        new = list(lst)
+        new[i] = v
+        return new
+    return Lens(getter, setter)
+
+def attr_lens(name):
     def getter(obj):
-        return obj[key] if isinstance(obj, dict) else getattr(obj, key)
-    def setter(obj, val):
-        if isinstance(obj, dict):
-            new = dict(obj)
-            new[key] = val
-            return new
+        return getattr(obj, name)
+    def setter(obj, v):
         new = copy.copy(obj)
-        setattr(new, key, val)
+        setattr(new, name, v)
         return new
     return Lens(getter, setter)
 
-def index(i):
-    """Lens for list index."""
-    def getter(obj): return obj[i]
-    def setter(obj, val):
-        new = list(obj)
-        new[i] = val
-        return new
-    return Lens(getter, setter)
-
-def path(*keys):
-    """Compose lenses from path of keys."""
-    lenses = [prop(k) if isinstance(k, str) else index(k) for k in keys]
-    result = lenses[0]
-    for l in lenses[1:]:
-        result = result.compose(l)
-    return result
-
-def each():
-    """Traversal over all elements."""
-    def getter(obj): return list(obj)
-    def setter(obj, val):
-        if isinstance(val, list):
-            return val
-        return [val for _ in obj]
-    return Lens(getter, setter)
-
-def where(pred):
-    """Lens that filters."""
-    def getter(obj): return [x for x in obj if pred(x)]
-    def setter(obj, val):
-        result = []
-        vi = iter(val) if isinstance(val, list) else iter([val] * len(obj))
-        for x in obj:
-            if pred(x):
-                try: result.append(next(vi))
-                except StopIteration: result.append(x)
-            else:
-                result.append(x)
-        return result
-    return Lens(getter, setter)
+def path_lens(*keys):
+    lens = key_lens(keys[0])
+    for k in keys[1:]:
+        lens = lens.compose(key_lens(k))
+    return lens
 
 def test():
-    data = {"name": "Alice", "address": {"city": "NYC", "zip": "10001"}}
-    
-    # Simple prop
-    name_lens = prop("name")
-    assert name_lens.get(data) == "Alice"
-    updated = name_lens.set(data, "Bob")
-    assert updated["name"] == "Bob"
-    assert data["name"] == "Alice"  # Immutable!
-    
-    # Nested
-    city_lens = prop("address") >> prop("city")
-    assert city_lens.get(data) == "NYC"
-    updated = city_lens.set(data, "LA")
-    assert updated["address"]["city"] == "LA"
-    assert data["address"]["city"] == "NYC"
-    
-    # Path shorthand
-    zip_lens = path("address", "zip")
-    assert zip_lens.get(data) == "10001"
-    
-    # Modify
-    upper = name_lens.modify(data, str.upper)
+    data = {"name": "Alice", "age": 30}
+    name_l = key_lens("name")
+    assert name_l.get(data) == "Alice"
+    new_data = name_l.set(data, "Bob")
+    assert new_data["name"] == "Bob"
+    assert data["name"] == "Alice"
+    upper = name_l.modify(data, str.upper)
     assert upper["name"] == "ALICE"
-    
-    # List index
-    arr = [10, 20, 30]
-    assert index(1).get(arr) == 20
-    assert index(1).set(arr, 99) == [10, 99, 30]
-    
-    # Nested list
-    matrix = {"grid": [[1,2],[3,4]]}
-    cell = path("grid", 0, 1)
-    assert cell.get(matrix) == 2
-    updated = cell.set(matrix, 99)
-    assert updated["grid"][0][1] == 99
-    assert matrix["grid"][0][1] == 2
-    
+    nested = {"user": {"address": {"city": "SF"}}}
+    city_l = path_lens("user", "address", "city")
+    assert city_l.get(nested) == "SF"
+    updated = city_l.set(nested, "NYC")
+    assert updated["user"]["address"]["city"] == "NYC"
+    assert nested["user"]["address"]["city"] == "SF"
+    lst = [10, 20, 30]
+    second = idx_lens(1)
+    assert second.get(lst) == 20
+    new_lst = second.set(lst, 99)
+    assert new_lst == [10, 99, 30]
+    assert lst == [10, 20, 30]
+    users = {"users": [{"name": "A"}, {"name": "B"}]}
+    first_user_name = key_lens("users").compose(idx_lens(0)).compose(key_lens("name"))
+    assert first_user_name.get(users) == "A"
+    updated = first_user_name.set(users, "Z")
+    assert updated["users"][0]["name"] == "Z"
     print("All tests passed!")
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "test":
-        test()
-    else:
-        print("Usage: lens.py test")
+    test() if "--test" in sys.argv else print("lens: Functional lenses. Use --test")

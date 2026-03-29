@@ -1,9 +1,8 @@
 # lens
 
-Functional lenses for immutable data access/update with composition
+lens: Single-file Python CLI tool. Zero dependencies, Python 3.8+.
 
+## Usage
 ```bash
-python3 lens.py test
+python3 lens.py --test
 ```
-
-Zero deps. Python 3.8+.
